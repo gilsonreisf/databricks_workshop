@@ -1,0 +1,76 @@
+# ============================================================================
+# Databricks Asset Bundle — Workshop DB Seguros
+# ============================================================================
+# Empacota a pipeline Medallion + o job orquestrador (com gate de qualidade DQX)
+# e permite deploy PARAMETRIZADO por ambiente (dev / prod) com o MESMO código.
+#
+# Comandos principais (esteira manual):
+#   databricks bundle validate -t dev          # checagem de schema/sintaxe
+#   databricks bundle deploy   -t dev -p e2-demo-west
+#   databricks bundle run orquestracao_medallion -t dev -p e2-demo-west
+# ============================================================================
+
+bundle:
+  name: db_seguros_workshop
+
+include:
+  - resources/*.yml
+
+# ---------------------------------------------------------------------------
+# Variáveis parametrizáveis (sobrescritas por target)
+# ---------------------------------------------------------------------------
+variables:
+  catalog:
+    description: Catálogo Unity Catalog de destino
+    default: db_seguros_workshop
+  bronze_schema: { description: Schema da camada bronze, default: bronze }
+  silver_schema: { description: Schema da camada silver, default: silver }
+  gold_schema:   { description: Schema da camada gold,   default: gold }
+  ops_schema:    { description: Schema de governança/qualidade, default: ops }
+  landing_path:
+    description: Caminho do Volume de landing (arquivos crus)
+    default: /Volumes/db_seguros_workshop/bronze/landing
+  notificacao_email:
+    description: E-mail para notificações de falha do job
+    default: gilson.reis@databricks.com
+
+# ---------------------------------------------------------------------------
+# Targets (ambientes)
+# ---------------------------------------------------------------------------
+targets:
+
+  # ---- DEV: ambiente de desenvolvimento (default) ----
+  dev:
+    mode: development          # prefixa "[dev <user>]", pausa schedules, dev=true
+    default: true
+    workspace:
+      host: https://e2-demo-field-eng.cloud.databricks.com
+      profile: e2-demo-west    # ⚙️ ajuste para o nome do SEU profile da CLI (databricks auth profiles)
+    variables:
+      catalog: db_seguros_workshop
+      bronze_schema: bronze
+      silver_schema: silver
+      gold_schema: gold
+      ops_schema: ops
+
+  # ---- PROD: ambiente de produção (schemas isolados) ----
+  prod:
+    mode: production           # sem prefixo, schedules ativos, valida dev=false
+    workspace:
+      host: https://e2-demo-field-eng.cloud.databricks.com
+      profile: e2-demo-west    # ⚙️ ajuste para o nome do SEU profile da CLI
+      # produção exige root_path explícito; usamos o usuário corrente (portável)
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: db_seguros_workshop
+      bronze_schema: bronze_prod
+      silver_schema: silver_prod
+      gold_schema: gold_prod
+      ops_schema: ops_prod
+    presets:
+      tags:
+        ambiente: prod
+        projeto: workshop-db-seguros
+    # Em produção real, rode como service principal (descomente e ajuste):
+    # run_as:
+    #   service_principal_name: <app-id-do-service-principal>

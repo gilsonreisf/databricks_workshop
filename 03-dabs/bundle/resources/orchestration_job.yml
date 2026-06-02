@@ -1,0 +1,68 @@
+# ============================================================================
+# Recurso: Job orquestrador com GATE DE QUALIDADE (condition_task)
+# ============================================================================
+# Fluxo:
+#   rodar_pipeline → gate_qualidade_dqx → verificar_gate ─(true)→ publicar_gold
+#                                                         └(false)→ (não publica)
+# O gate DQX grava o valor `quality_passed`; o condition_task decide o caminho.
+# ============================================================================
+resources:
+  jobs:
+    orquestracao_medallion:
+      name: "[${bundle.target}] db_seguros - orquestracao medallion"
+      tags:
+        projeto: workshop-db-seguros
+
+      tasks:
+        # 1) Executa a pipeline declarativa (full refresh)
+        - task_key: rodar_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.medallion.id}
+            full_refresh: true
+
+        # 2) Gate de qualidade: roda DQX e grava quality_passed (true/false)
+        - task_key: gate_qualidade_dqx
+          depends_on:
+            - task_key: rodar_pipeline
+          notebook_task:
+            notebook_path: ../src/quality/dqx_gate.py
+            base_parameters:
+              catalog: ${var.catalog}
+              silver_schema: ${var.silver_schema}
+              ops_schema: ${var.ops_schema}
+          environment_key: dqx_env
+
+        # 3) Condition: só segue se a qualidade passou
+        - task_key: verificar_gate
+          depends_on:
+            - task_key: gate_qualidade_dqx
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.gate_qualidade_dqx.values.quality_passed}}"
+            right: "true"
+
+        # 4) Publica/finaliza a Gold — só executa se o gate retornou "true"
+        - task_key: publicar_gold
+          depends_on:
+            - task_key: verificar_gate
+              outcome: "true"
+          notebook_task:
+            notebook_path: ../src/quality/finalize.py
+            base_parameters:
+              catalog: ${var.catalog}
+              gold_schema: ${var.gold_schema}
+
+      # Ambiente serverless com o DQX instalado (para a task de gate)
+      environments:
+        - environment_key: dqx_env
+          spec:
+            client: "3"
+            dependencies:
+              - databricks-labs-dqx==0.13.0
+
+      email_notifications:
+        on_failure:
+          - ${var.notificacao_email}
+
+      queue:
+        enabled: true

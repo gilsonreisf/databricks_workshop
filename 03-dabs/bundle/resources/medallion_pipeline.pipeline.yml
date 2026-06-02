@@ -1,0 +1,29 @@
+# ============================================================================
+# Recurso: Pipeline Lakeflow Declarative (Medallion) — parametrizada
+# ============================================================================
+resources:
+  pipelines:
+    medallion:
+      name: "[${bundle.target}] db_seguros - medallion"
+      catalog: ${var.catalog}
+      schema: ${var.bronze_schema}      # schema "alvo" padrão da pipeline
+      serverless: true
+      photon: true
+      channel: CURRENT
+
+      # root_path entra no sys.path → permite importar `transforms` no 03_silver_apolices.py
+      root_path: ../src/pipeline
+      libraries:
+        - file: { path: ../src/pipeline/01_bronze.sql }
+        - file: { path: ../src/pipeline/02_silver_clientes.sql }
+        - file: { path: ../src/pipeline/03_silver_apolices.py }
+        - file: { path: ../src/pipeline/04_silver_sinistros.sql }
+        - file: { path: ../src/pipeline/05_gold.sql }
+
+      # configuration → lida via ${var} no SQL e spark.conf.get(...) no Python
+      configuration:
+        catalog: ${var.catalog}
+        bronze_schema: ${var.bronze_schema}
+        silver_schema: ${var.silver_schema}
+        gold_schema: ${var.gold_schema}
+        landing_path: ${var.landing_path}
